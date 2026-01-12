@@ -106,7 +106,6 @@ void DrawEdges(graph_t graph){
 }
 
 static void SpringUpdate(graph_t graph, Vector2 origin, float k, float eq_dist){
-
     for (unsigned int i = 0; i < graph.size; i++){
         node_t *node = &graph.adj_list[i];
         Vector2 force = {0};
