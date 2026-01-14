@@ -51,9 +51,10 @@
 //}
 
 int main (void) {
-    //unsigned int network_structure[3] = {2,3,2};
-    //network_t network = CreateNetwork(network_structure, 3);
-    //(void)network;
+    float data[2] = {1};
+    unsigned int network_structure[3] = {1,1,1};
+    network_t network = CreateNetwork(network_structure, 3);
+    ForwardPass(network, data);
 
     return 0;
 }
