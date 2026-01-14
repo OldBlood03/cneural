@@ -2,56 +2,58 @@
 #include <stdlib.h>
 #include <assert.h>
 #include "raylib.h"
-#include "graph.c"
+#include "neuralnet.c"
+//#include "graph.c"
+
+//static void DrawSomeGraph(){
+//    graph_t graph = CreateRandomGraph(10);
+//
+//    const int screen_width = 600;
+//    const int screen_height = 600;
+//
+//    SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+//    InitWindow(screen_width, screen_height, "Graph");
+//    SetTargetFPS(120);
+//
+//
+//    // Camera2D, defines position/orientation in 2d space
+//    Camera2D camera = {
+//        .offset = {screen_width / 2, screen_height / 2},
+//        .target = {0,0},
+//        .rotation = 0,
+//        .zoom = 1,
+//    };
+//
+//    InitNodes(&graph);
+//
+//
+//    const float k = 0.3;
+//    const float eq_dist = 300;
+//    while (!WindowShouldClose()) {
+//        //UpdateCamera(&camera, CAMERA_ORBITAL);
+//        BeginDrawing(); //BEGIN
+//            BeginMode2D(camera);
+//                ClearBackground(RAYWHITE);
+//                MouseDragNode(graph, camera);
+//                MouseDragScene(&camera);
+//                MouseZoomScene(&camera);
+//
+//                DrawNodes(graph);
+//                DrawEdges(graph);
+//                SpringUpdate(graph, k, eq_dist);
+//
+//            EndMode2D();
+//        EndDrawing(); //END
+//    }
+//
+//    DestroyGraph(graph);
+//    CloseWindow();
+//}
 
 int main (void) {
-    graph_t graph = CreateRandomGraph(10);
+    //unsigned int network_structure[3] = {2,3,2};
+    //network_t network = CreateNetwork(network_structure, 3);
+    //(void)network;
 
-    const int screen_width = 600;
-    const int screen_height = 600;
-    const Vector2 origin = {0,0};
-
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE);
-    InitWindow(screen_width, screen_height, "Graph");
-    SetTargetFPS(120);
-
-    Camera2D camera = {
-        .offset = {screen_width/2,screen_height/2},
-        .target = {0,0},
-        .rotation = 0,
-        .zoom = 1
-    };
-
-    while (!WindowShouldClose()) {
-        BeginDrawing(); //BEGIN
-            BeginMode2D(camera);
-                ClearBackground(RAYWHITE);
-                MouseDrag(graph);
-                DrawGraph(graph, origin);
-                float speed = 0.3;
-                camera.zoom += GetMouseWheelMove()*speed;
-
-                if (IsKeyDown(KEY_A)){
-                    camera.offset.x -= speed;
-                }
-                if (IsKeyDown(KEY_D)){
-                    camera.offset.x += speed;
-                }
-                if (IsKeyDown(KEY_S)){
-                    camera.offset.y += speed;
-                }
-                if (IsKeyDown(KEY_W)){
-                    camera.offset.y -= speed;
-                }
-
-            EndMode2D();
-            char text[1024];
-            sprintf (text, "offset: {%f, %f}", camera.offset.x, camera.offset.y);
-            DrawText(text, 10, 10, 20, BLACK);
-        EndDrawing(); //END
-    }
-
-    DestroyGraph(graph);
-    CloseWindow();
     return 0;
 }

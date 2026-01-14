@@ -1,5 +1,5 @@
-#ifndef GRAPHS 
-#define GRAPHS
+#ifndef GRAPH
+#define GRAPH
 
 #include <math.h>
 #include <stdio.h>
@@ -67,10 +67,10 @@ graph_t CreateRandomGraph(unsigned int n){
     node_t *adj_list = calloc(n, sizeof(node_t));
     
     for (unsigned int i = 0; i < n; i++){
-        const unsigned int random = rand() % (n+1) ; //possible self-loop
+        const unsigned int random = rand() % (rand() % n + 1) ; //possible self-loop
         node_t *node = &adj_list[i];
         for (unsigned int j = 0; j < random; j++){
-            node_t *neighbour_node = &adj_list[rand() % n];//5 is coprime
+            node_t *neighbour_node = &adj_list[rand() % n];
             AppendNeighbour(node, neighbour_node);
             AppendNeighbour(neighbour_node, node);
         }
@@ -99,13 +99,13 @@ void DrawEdges(graph_t graph){
             const node_t *neighbour = node->neighbours[j];
             Vector2 start = {node->pos.x, node-> pos.y};
             Vector2 end = {neighbour->pos.x, neighbour-> pos.y};
-            const float thickness = 3;
+            const float thickness = 1;
             DrawLineEx(start, end, thickness, BLACK);
         }
     }
 }
 
-static void SpringUpdate(graph_t graph, Vector2 origin, float k, float eq_dist){
+static void SpringUpdate(graph_t graph, float k, float eq_dist){
     for (unsigned int i = 0; i < graph.size; i++){
         node_t *node = &graph.adj_list[i];
         Vector2 force = {0};
@@ -126,13 +126,15 @@ static void SpringUpdate(graph_t graph, Vector2 origin, float k, float eq_dist){
                 force.x += diff.x / dist * (eq_dist - dist) * k;
                 force.y += diff.y / dist * (eq_dist - dist) * k;
             }else {
-                float angle = Random(0.0f, 2.0f) * PI;
+                float angle = Random(0.1f, 2.1f) * PI;
                 force.x += cos(angle) * k;
                 force.y += sin(angle) * k;
             }
 
         }
+
         float delta_time = GetFrameTime();
+        const Vector2 origin = {0,0};
         const Vector2 diff = {origin.x - node->pos.x, origin.y - node->pos.y};
         force.x += diff.x * k;
         force.y += diff.y * k;
@@ -141,57 +143,54 @@ static void SpringUpdate(graph_t graph, Vector2 origin, float k, float eq_dist){
     }
 }
 
-void DrawGraph(graph_t graph, Vector2 origin){
+void InitNodes(graph_t *graph){
+    for (unsigned int i = 0; i < graph->size; i++){
+        node_t *node = &graph->adj_list[i];
+        node->radius = Random(20.0f, 30.0f);
+        node->color  = (Color){255 / graph->size*i, 128, 128, .a = 255};
+    }
+}
+
+void MouseDragNode(graph_t graph, Camera2D camera) {
+    static node_t *target = NULL;
+    Vector2 mp = GetScreenToWorld2D(GetMousePosition(), camera);
     for (unsigned int i = 0; i < graph.size; i++){
         node_t *node = &graph.adj_list[i];
-        node->radius = Random(20.0f, 30.0f);
-        node->color  = (Color){255 / graph.size*i, 128, 128, .a = 255};
+        const float x = node->pos.x;
+        const float y = node->pos.y;
+        const float radius = node->radius;
+        bool is_in = (x - radius < mp.x) &&
+            (mp.x < x + radius) &&
+            (y - radius < mp.y) &&
+            (mp.y < y + radius);
+
+        if ((is_in && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) || target == node){
+            node->pos.x = mp.x;
+            node->pos.y = mp.y;
+            target = node;
+        }
     }
 
-    float k = 0.3;
-    float eq_dist = 150;
-    SpringUpdate(graph, origin, k, eq_dist);
-    DrawEdges(graph);
-    DrawNodes(graph);
+    if(IsMouseButtonUp(MOUSE_BUTTON_LEFT)){
+        target = NULL;
+    }
 }
 
-void MouseDrag(graph_t graph) {
-   Vector2 mp = GetMousePosition();
-   static node_t *target = NULL;
-   for (unsigned int i = 0; i < graph.size; i++){
-       node_t *node = &graph.adj_list[i];
-       const float x = node->pos.x;
-       const float y = node->pos.y;
-       const float radius = node->radius;
-       bool is_in = (x - radius < mp.x) &&
-                    (mp.x < x + radius) &&
-                    (y - radius < mp.y) &&
-                    (mp.y < y + radius);
-       bool mouse_pressed = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) ;
-       if ((is_in && mouse_pressed) || target == node ){
-           node->pos.x = mp.x;
-           node->pos.y = mp.y;
-           target = node;
-       }
-   }
+void MouseDragScene(Camera2D *camera) {
+   if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)){
+       Vector2 dmp = GetMouseDelta();
 
-   if (IsMouseButtonUp(MOUSE_BUTTON_LEFT)){
-       target = NULL;
+       if (camera->zoom == 0) return;
+       camera->target.x -= dmp.x / camera->zoom;
+       camera->target.y -= dmp.y / camera->zoom;
    }
 }
 
-
-void DrawGraph3D (graph_t graph){
-    Camera3D camera = {
-        .position = (Vector3){ 10.0f, 10.0f, 10.0f },
-        .target = (Vector3){ 0.0f, 0.0f, 0.0f },
-        .up = (Vector3){ 0.0f, 1.0f, 0.0f },
-        .fovy = 45.0f,
-        .projection = CAMERA_PERSPECTIVE,
-    };
-
-    (void) camera;
-    (void) graph;
+void MouseZoomScene(Camera2D *camera) {
+    float x = log(camera->zoom);
+    x += GetMouseWheelMove() * 0.1;
+    camera->zoom = exp(x);
+    printf("zoom: %f\n",camera->zoom);
 }
 
 #endif //GRAPHS
