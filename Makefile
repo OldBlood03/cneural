@@ -3,7 +3,7 @@ INCLUDES := /m/home/home6/69/longhuo1/unix/raylib/build/raylib/include
 
 LIBS     := -lraylib -lm
 
-CFLAGS   := -Wall -Werror -Wextra -fanalyzer -fsanitize=address,undefined $(addprefix -I, $(INCLUDES)) -g
+CFLAGS   := -Wall -Werror -Wextra -fsanitize=address,undefined $(addprefix -I, $(INCLUDES)) -g
 LFLGAS   :=  $(addprefix -L, $(LIB_PATHS)) $(LIBS)
 
 all:

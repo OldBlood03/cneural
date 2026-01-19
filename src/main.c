@@ -51,10 +51,21 @@
 //}
 
 int main (void) {
-    float data[2] = {1};
-    unsigned int network_structure[3] = {1,1,1};
-    network_t network = CreateNetwork(network_structure, 3);
-    ForwardPass(network, data);
+    float data[] = {0.5, -0.5};
+    float y[] = {1.0, 1.0};
+    unsigned int network_structure[] = {2,3,2};
 
+    network_t network = CreateNetwork(network_structure, sizeof(network_structure) / sizeof(unsigned int));
+    gradient_network_t gradient = CreateGradientNetwork(network);
+
+    OneInitializeWeights(&network);
+    ForwardPass(&network, data);
+    BackPass(&gradient, network, y);
+    //GradientDescent(&network, gradient);
+    PrintActivations(network);
+    PrintGradient(gradient);
+
+    DestroyNetwork(network);
+    DestroyGradient(gradient);
     return 0;
 }

@@ -5,174 +5,329 @@
 #include <stdlib.h>
 #include <string.h>
 #include "activations.h"
+#include "losses.h"
 
-typedef float (*activation_ft)(float x);
-typedef void  (*output_activation_ft)(
-        const float *in_layer,
-        unsigned int len_in_layer,
-        float *out_layer,
-        unsigned int len_out_layer
-        );
+typedef void (*activation_ft)(float *activations, unsigned int len);
 
 typedef struct {
-    float *arr;
+    float *weights;
     unsigned int rows;
     unsigned int cols;
-} matrix_t;
-
-typedef struct {
-    matrix_t matrix;
     float *activations;
+    float *pre_activations;
 } layer_t;
 
 typedef struct {
     layer_t *layers;
     unsigned int len;
     activation_ft layer_activation;
-    output_activation_ft output_activation;
+    activation_ft output_activation;
 } network_t;
 
-network_t CreateNetwork(unsigned int *structure, unsigned int len) {
-    unsigned int ninout = 2;
-    assert(len >= ninout && "need structure to have length >= 2, for in out layers");
+typedef struct {
+    float *dcdw;
+    float *dcda;
+    float *dadz;
+    unsigned int rows;
+    unsigned int cols;
+} gradient_layer_t;
 
-    unsigned int matrix_memory_len = structure[0];
+typedef struct {
+    gradient_layer_t *layers;
+    unsigned int len;
+} gradient_network_t;
+
+typedef struct {
+    layer_t shallow;
+    layer_t middle;
+    layer_t deep;
+    gradient_layer_t gradient_deep;
+} gradient_window;
+
+
+network_t CreateNetwork(const unsigned int *structure, unsigned int len) {
+    assert(len >= 2 && "need structure to have length >= 2, for in out layers");
+
+    unsigned int weight_memory_len = structure[0];
     for (unsigned int i = 1; i < len; i++){
-        unsigned int prev = matrix_memory_len;
-        matrix_memory_len += structure[i] * structure[i-1];
-        assert(prev <= matrix_memory_len && "uint rollover detected, this application was not meant to handle this size networks");
-        assert(prev < matrix_memory_len && "cannot have a 0 node layer, does not make sense");
+        const unsigned int prev = weight_memory_len;
+        weight_memory_len += structure[i] * structure[i-1];
+        assert(prev <= weight_memory_len && "uint rollover detected, this application was not meant to handle this size networks");
+        assert(prev < weight_memory_len && "cannot have a 0 node layer, does not make sense");
     }
 
-    unsigned int activatons_memory_len = 0;
+    unsigned int activations_memory_len = 0;
     for (unsigned int i = 0; i < len; i++){
-        unsigned int prev = activatons_memory_len;
-        activatons_memory_len += structure[i];
-        assert(prev <= activatons_memory_len && "uint rollover detected, this application was not meant to handle this size networks");
-        assert(prev < activatons_memory_len && "cannot have a 0 node layer, does not make sense");
+        const unsigned int prev = activations_memory_len;
+        activations_memory_len += structure[i];
+        assert(prev <= activations_memory_len && "uint rollover detected, this application was not meant to handle this size networks");
+        assert(prev < activations_memory_len && "cannot have a 0 node layer, does not make sense");
     }
 
-    float *matrix_memory     = malloc(sizeof (float) * matrix_memory_len);
-    layer_t *layer_memory    = malloc(sizeof(layer_t) * len);
-    float *activatons_memory = malloc(sizeof(float) * activatons_memory_len);
+    float *weight_memory = malloc(sizeof (float) * weight_memory_len);
+    float *activation_memory = malloc(sizeof(float) * activations_memory_len);
+    float *pre_activation_memory = malloc(sizeof(float) * activations_memory_len);
+    layer_t *layer_memory = malloc(sizeof(layer_t) * len);
 
-    assert(matrix_memory);
+    assert(weight_memory);
+    assert(activation_memory);
+    assert(pre_activation_memory);
     assert(layer_memory);
-    assert(activatons_memory);
 
-    const layer_t input = (layer_t) { 
-        .matrix = (matrix_t){.arr = &matrix_memory[0], 
-            .rows = structure[0],
-            .cols = 1,
-        },
-        .activations = &activatons_memory[0]
+    layer_t input = (layer_t) { 
+        .weights = &weight_memory[0], 
+        .rows = structure[0],
+        .cols = 1,
+        .activations = &activation_memory[0],
+        .pre_activations = &pre_activation_memory[0]
     };
 
     layer_memory[0] = input;
 
     for (unsigned int i = 1; i < len; i++){
-        layer_t *prev = &layer_memory[i-1];
+        const layer_t *prev = &layer_memory[i-1];
         layer_memory[i] = (layer_t) {
-            .matrix = (matrix_t) {&prev->matrix.arr[prev->matrix.rows*prev->matrix.cols],
-                .rows = structure[i],
-                .cols = prev->matrix.rows
-            },
-            .activations = &prev->activations[prev->matrix.rows]
+            .weights = &prev->weights[prev->rows*prev->cols],
+            .rows = structure[i],
+            .cols = prev->rows,
+            .activations = &prev->activations[prev->rows],
+            .pre_activations = &prev->pre_activations[prev->rows]
         };
     }
 
     return (network_t) {
         .layers = layer_memory,
-        .len = len, //ex. in inc. out
-        .output_activation = softmax,
+        .len = len,
+        .output_activation = sigma,
         .layer_activation = sigma,
     };
 }
 
 void DestroyNetwork (network_t network){
+    free(network.layers->pre_activations);
+    free(network.layers->activations);
+    free(network.layers->weights);
+    free(network.layers);
 }
 
-static void MatMul(matrix_t left, matrix_t right, matrix_t *output){
-    const unsigned int rows = left.rows;
-    const unsigned int cols = right.cols;
-    output->cols = cols;
-    output->rows = rows;
-    memset(output->arr, 0, sizeof(float) * cols * rows);
+void OneInitializeWeights (network_t *network) {
+    const unsigned int len = network->len;
+    for (unsigned int i = 0; i < len; i++){
+        layer_t *layer = &network->layers[i];
+        const unsigned int rows = layer->rows;
+        const unsigned int cols = layer->cols;
 
-    for (unsigned int i = 0; i < left.cols; i++) {
-        for (unsigned int j = 0; j < left.rows; j++) {
-            for (unsigned int k = 0; k < right.rows; k++) {
-                output->arr[i * cols + k] += left.arr[i * cols + j] * right.arr[k * cols + j];
+        for (unsigned int j = 0; j < rows; j++){
+            for (unsigned int k = 0; k < cols; k++){
+                layer->weights[j*cols + k] = 1.0;
             }
         }
     }
 }
 
-void ForwardPass(network_t network, float *data) {
-    layer_t *input = &network.layers[0];
+static void MatMul(float *left,
+        unsigned int lrows,
+        unsigned int lcols,
+        float *right,
+        unsigned int rrows,
+        unsigned int rcols,
+        float *output){
 
-    const unsigned int icols = input->matrix.cols;
-    const unsigned int irows = input->matrix.rows;
-    assert(icols == 1 && "unexpected thickness from the input layer, max cols == 1");
-
-    size_t capacity[2] = {irows * sizeof(float), irows * sizeof(float)};
-    float *buffers[2];
-
-    assert((buffers[0] = malloc(capacity[0])));
-    assert((buffers[1] = malloc(capacity[1])));
-
-    //rlly? dual buffering on matmul??????
-    matrix_t obuff[2] = { 
-        {
-            .arr = buffers[0],
-            .rows = irows,
-            .cols = icols
-        },
-        {
-            .arr = buffers[1],
-            .rows = irows,
-            .cols = icols
+    const unsigned int rows = lrows;
+    const unsigned int cols = rcols;
+    assert(rrows == lcols);
+    memset(output, 0, sizeof(float) * cols * rows);
+    for (unsigned int i = 0; i < lrows; i++) {
+        for (unsigned int j = 0; j < rcols; j++) {
+            for (unsigned int k = 0; k < rrows; k++) {
+                output[i * cols + j] += left[i * cols + k] * right[k * cols + j];
+            }
         }
-    };
-
-    for (unsigned int i = 0; i < irows; i++){
-            input->matrix.arr[i] = data[i];
-            input->activations[i] = data[i];
-            obuff[0].arr[i] = data[i];
-    }
-
-    for (unsigned int i = 1; i < network.len; i++){
-        size_t memory_required = network.layers[i].matrix.rows * network.layers[i].matrix.cols * sizeof(float);
-
-        const unsigned int store_index = i % 2;
-        const unsigned int use_index = (i+1) % 2;
-
-        if (capacity[store_index] < memory_required) {
-            capacity[store_index] = memory_required;
-            assert(realloc(buffers[store_index], memory_required));
-        }
-
-        layer_t layer = network.layers[i];
-        matrix_t left = layer.matrix;
-        matrix_t right = obuff[use_index];
-        matrix_t *store = &obuff[store_index];
-        store->rows = left.rows;
-        store->cols = right.cols;
-
-        MatMul(left, right, store);
-        for (unsigned int j = 0; j < store->rows; j++){
-            store->arr[j] = network.layer_activation(store->arr[j]);
-        }
-        memcpy(layer.activations, store->arr, layer.matrix.rows * sizeof(float));
     }
 }
 
-//float Gradient(network_t network, float *data) {
-//
-//}
+void ForwardPass(network_t *network, const float *data) {
+    layer_t *input = &network->layers[0];
+    assert(input->cols == 1 && "unexpected thickness from the input layer, max cols == 1");
 
-//void PrintNetwork(network_t network) {
-//    widest_part 
-//    printf
-//}
+    for (unsigned int i = 0; i < input->rows; i++){
+            input->activations[i] = data[i];
+            input->pre_activations[i] = data[i];
+    }
+
+    for (unsigned int i = 1; i < network->len; i++){
+        layer_t out_layer = network->layers[i];
+        layer_t in_layer = network->layers[i-1];
+
+        float *left = out_layer.weights;
+        const unsigned int lrows = out_layer.rows;
+        const unsigned int lcols = out_layer.cols;
+
+        float *right = in_layer.activations;
+        const unsigned int rrows = in_layer.rows;
+        const unsigned int rcols = 1;
+
+        MatMul(left, lrows, lcols, right, rrows, rcols, out_layer.activations);
+        memcpy (out_layer.pre_activations, out_layer.activations, out_layer.rows * sizeof(float));
+
+        if (i < network->len-1){
+            network->layer_activation(out_layer.activations, out_layer.rows);
+        } else {
+            network->output_activation(out_layer.activations, out_layer.rows);
+        }
+    }
+}
+
+void ComputeGradientLayer (gradient_layer_t* middle_gradient, gradient_window window){
+    const unsigned int rows = window.middle.rows;
+    const unsigned int cols = window.middle.cols;
+    
+    //----------da / dz-------------- analytical
+    for (unsigned int i = 0; i < rows; i++){
+        float a = window.middle.activations[i];
+        middle_gradient->dadz[i] = a * (1 - a);    
+    }
+
+    //-----------dc / da----------
+    for (unsigned int i = 0; i < rows; i++){
+        middle_gradient->dcda[i] = 0;
+        for (unsigned int k = 0; k < window.deep.rows; k++){
+            float dzda = window.deep.weights[window.deep.cols * k + i];
+            //dcda = dzda * deep.dadz * deep.dcda 
+            middle_gradient->dcda[i] += dzda * window.gradient_deep.dadz[k] * window.gradient_deep.dcda[k];
+        }
+    }
+
+    //----------dc / dw---------
+    for (unsigned int i = 0; i < rows; i++){
+        for (unsigned int j = 0; j < cols; j++){
+            middle_gradient->dcdw[i * cols + j] = window.shallow.activations[j] * middle_gradient->dadz[i] * middle_gradient->dcda[i];
+        }
+    }
+    
+}
+
+gradient_network_t CreateGradientNetwork(network_t network) {
+    assert(network.len >= 2 && "should have separate input and output layers at least");
+
+    unsigned int dcdw_memory_len = 0;
+    for (unsigned int i = 1; i < network.len; i++){
+        const unsigned int prev = dcdw_memory_len;
+        layer_t layer = network.layers[i];
+        dcdw_memory_len += layer.rows * layer.cols; 
+        assert(prev <= dcdw_memory_len && "uint rollover detected, this application was not meant to handle this size networks");
+        assert(prev < dcdw_memory_len && "cannot have a 0 node layer, does not make sense");
+    }
+
+    unsigned int dadz_memory_len = 0;
+    for (unsigned int i = 1; i < network.len; i++){
+        const unsigned int prev = dadz_memory_len;
+        layer_t layer = network.layers[i];
+        dadz_memory_len += layer.rows; 
+        assert(prev <= dadz_memory_len && "uint rollover detected, this application was not meant to handle this size networks");
+        assert(prev < dadz_memory_len && "cannot have a 0 node layer, does not make sense");
+    }
+
+
+    float *dcdw_memory = malloc(sizeof(float) * dcdw_memory_len);
+    float *dadz_memory = malloc(sizeof(float) * dadz_memory_len);
+    float *dcda_memory = malloc(sizeof(float) * dadz_memory_len);
+    gradient_layer_t *layer_memory = malloc(sizeof(gradient_layer_t) * network.len);
+
+    assert(dcdw_memory);
+    assert(dadz_memory);
+    assert(dcda_memory);
+    assert(layer_memory);
+
+    gradient_network_t gradient = {
+        .layers = layer_memory,
+        .len = network.len - 1
+        };
+
+    gradient_layer_t first_weighted_layer = (gradient_layer_t) { 
+        .dcdw = dcdw_memory,
+        .dadz = dadz_memory,
+        .dcda = dcda_memory,
+        .rows = network.layers[1].rows,
+        .cols = network.layers[1].cols,
+    };
+
+    gradient.layers[0] = first_weighted_layer;
+
+    for (unsigned int i = 1; i < gradient.len; i++){
+        const gradient_layer_t prev = gradient.layers[i-1];
+        gradient.layers[i] = (gradient_layer_t) {
+            .dcdw = &prev.dcdw[prev.cols * prev.rows],
+            .dadz = &prev.dadz[prev.rows],
+            .dcda = &prev.dcda[prev.rows],
+            .rows = network.layers[i].rows,
+            .cols = network.layers[i].cols,
+        };
+    }
+
+    return gradient;
+}
+
+void BackPass(gradient_network_t *gradient, network_t network, float *y){
+    layer_t last_layer = network.layers[network.len - 1];
+    layer_t second_to_last_layer = network.layers[network.len - 2];
+    gradient_layer_t last_gradient_layer = gradient->layers[gradient->len-1];
+
+
+    for (unsigned int i = 0; i < last_layer.rows; i++){
+        float a = last_layer.activations[i];
+        float n = (float)last_layer.rows;
+        last_gradient_layer.dcda[i] = 2*(a - y[i])/n;
+        last_gradient_layer.dadz[i] = a*(1-a);
+        for (unsigned int j = 0; j < last_layer.cols; j++){
+            float aj = second_to_last_layer.activations[j];
+            last_gradient_layer.dcdw[i*last_layer.cols + j] = aj * last_gradient_layer.dadz[i] * last_gradient_layer.dcda[i];
+        }
+    }
+
+    for (unsigned int i = gradient->len-1; i >= 0; i--){
+        gradient_window window = {
+            .shallow = network.layers[i-1],
+            .middle = network.layers[i],
+            .deep = network.layers[i+1],
+            .gradient_deep = gradient->layers[i+1]
+        };
+        ComputeGradientLayer(&gradient->layers[i], window);
+    }
+}
+
+void DestroyGradient(gradient_network_t gradient){
+    const gradient_layer_t *layer = &gradient.layers[0];
+    free(layer->dcdw);
+    free(layer->dcdw);
+    free(layer->dcda);
+    free(gradient.layers);
+}
+
+void PrintActivations(network_t network){
+    printf("layer activations\n");
+    for (unsigned int i = 0; i < network.len; i++){
+        layer_t layer = network.layers[i];
+        printf("layer %d:\n\n\t",i);
+        for (unsigned int j = 0; j < layer.rows; j++){
+            printf(" %.2f ", layer.activations[j]);
+        }
+        printf("\n\n");
+    }
+}
+
+void PrintGradient(gradient_network_t gradient){
+    printf("layer activations\n");
+    for (unsigned int i = 1; i < gradient.len; i++){
+        gradient_layer_t layer = gradient.layers[i];
+        printf("layer %d-%d:\n\n", i, i+1);
+        for (unsigned int j = 0; j < layer.rows; j++){
+            printf("\t|");
+            for (unsigned int k = 0; k < layer.cols; k++){
+                printf("%0.3f ", layer.dcdw[j*layer.cols + k]);
+            }
+            printf("\t|\n");
+        }
+    }
+}
 #endif //NEURALNET
