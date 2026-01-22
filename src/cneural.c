@@ -10,7 +10,7 @@ float random()
 
 //ACTIVATIONS
 
-void sigma (layer_t *layer) 
+void sigma_activation (layer_t *layer) 
 {
     for (unsigned int i = 0; i < layer->rows; i++)
     {
@@ -19,7 +19,7 @@ void sigma (layer_t *layer)
 }
 
 
-void relu (layer_t *layer) 
+void relu_activation (layer_t *layer) 
 {
     for (unsigned int i = 0; i < layer->rows; i++)
     {
@@ -28,7 +28,7 @@ void relu (layer_t *layer)
 }
 
 
-void softmax (layer_t *layer)
+void softmax_activation (layer_t *layer)
 {
     float sum = 0;
     for (unsigned int i = 0; i < layer->rows; i++)
@@ -153,6 +153,13 @@ network_t create_network(const network_structure_t *structure)
     assert(pre_activation_memory);
     assert(layer_memory);
 
+    network_t network =  {
+        .layers = layer_memory,
+        .nlayers = structure->nlayers,
+        .loss_function = structure->loss_function;
+
+    };
+
     layer_t input = (layer_t) { 
         .weights = (mat_t){
             .memory = &weight_memory[0], 
@@ -174,13 +181,13 @@ network_t create_network(const network_structure_t *structure)
         .prime = structure->prime_functions[0],
     };
 
-    layer_memory[0] = input;
+    network.layers[0] = input;
 
     for (unsigned int i = 1; i < structure->nlayers; i++)
     {
-        const layer_t *prev = &layer_memory[i-1];
+        const layer_t *prev = &network.layers[i-1];
 
-        layer_memory[i] = (layer_t) { 
+        network.layers[i] = (layer_t) { 
             .weights = (mat_t){
                 .memory = &weight_memory[prev->weights.rows * prev-weights.cols], 
                 .rows = structure->layer_nodes[i],
@@ -202,10 +209,7 @@ network_t create_network(const network_structure_t *structure)
         };
     }
 
-    return (network_t) {
-        .layers = layer_memory,
-        .len = structure->nlayers,
-    };
+    return network;
 }
 
 void destroy_network (network_t *network)
@@ -254,10 +258,11 @@ void random_initialize_weights (network_t *network)
     }
 }
 
-void forward(network_t *network, const mat_t *data) 
+void forward(network_t *network, const mat_t *data, const mat_t *targets) 
 {
     layer_t *input = &network->layers[0];
     assert(input->cols == 1 && "unexpected thickness from the input layer, max cols == 1");
+    assert(data->cols == 1 && "this function is only meant to handle 1 training example at a time");
 
     mat_assign_mat(input->activations, data);
     mat_assign_mat(input->pre_activations, data);
@@ -272,6 +277,9 @@ void forward(network_t *network, const mat_t *data)
         out_layer.activate(&out_layer);
         out_layer.activate(&out_layer);
     }
+
+    layer_t *output = &network->layers[network->nlayers - 1];
+    network->loss = network->loss_function(output->activations, targets);
 }
 
 grad_network_t create_grad_network(const network_t *network) 
@@ -279,7 +287,7 @@ grad_network_t create_grad_network(const network_t *network)
     assert(network.len >= 2 && "should have separate input and output layers at least");
 
     unsigned int dcdw_memory_len = 0;
-    for (unsigned int i = 1; i < network->nlayers; i++)
+    for (unsigned int i = 0; i < network->nlayers; i++)
     {
         const unsigned int prev = dcdw_memory_len;
         const layer_t *layer = network->layers[i];
@@ -289,7 +297,7 @@ grad_network_t create_grad_network(const network_t *network)
     }
 
     unsigned int dcdz_memory_len = 0;
-    for (unsigned int i = 1; i < network->nlayers; i++)
+    for (unsigned int i = 0; i < network->nlayers; i++)
     {
         const unsigned int prev = dcdz_memory_len;
         const layer_t *layer = network->layers[i];
@@ -308,32 +316,38 @@ grad_network_t create_grad_network(const network_t *network)
 
     grad_network_t gradient = {
         .layers = layer_memory,
-        .len = network->nlayers - 1
+        .len = network->nlayers
         };
 
-    grad_layer_t first_weighted_layer = (grad_layer_t) { 
+    grad_layer_t input = (grad_layer_t) { 
         .dcdw = (mat_t){
             .memory = dcdw_memory,
-            .rows = network.layers[1].rows,
-            .cols = network.layers[1].cols,
+            .rows = network.layers[0].rows,
+            .cols = network.layers[0].cols,
         },
         .dcdw = (mat_t){
             .memory = dcdz_memory,
-            .rows = network.layers[1].rows,
-            .cols = network.layers[1].cols,
+            .rows = network.layers[0].rows,
+            .cols = network.layers[0].cols,
         }
     };
 
-    gradient.layers[0] = first_weighted_layer;
+    gradient.layers[0] = input;
 
     for (unsigned int i = 1; i < gradient.len; i++)
     {
-        const grad_layer_t prev = gradient.layers[i-1];
+        const grad_layer_t *prev = &gradient.layers[i-1];
         gradient.layers[i] = (grad_layer_t) {
-            .dcdw = &prev.dcdw[prev.cols * prev.rows],
-            .dcdz = &prev.dcdz[prev.rows],
-            .rows = network.layers[i+1].rows,
-            .cols = network.layers[i+1].cols,
+            .dcdw = (mat_t) {
+                .memory = &prev.dcdw[prev->dcdw.cols * prev->dcdw.rows],
+                .rows = network->layers[i].weights.rows,
+                .cols = network->layers[i].weights.cols,
+            },
+            .dcdz = (mat_t) {
+                .memory = &prev.dcdz[prev->dcdz.cols * prev->dcdz.rows],
+                .rows = network->layers[i].weights.rows,
+                .cols = network->layers[i].weights.cols,
+            }
         };
     }
     return gradient;
@@ -346,31 +360,17 @@ typedef struct {
     grad_layer_t grad_deep;
 } grad_window_t;
 
-static void compute_grad_layer (grad_layer_t* middle_gradient, gradient_window window)
+static void compute_grad_layer (grad_layer_t *middle_gradient, const gradient_window *window)
 {
     const unsigned int rows = window.middle.rows;
     float *jacobian = calloc(rows * rows, sizeof(float));
     window.middle.prime(window.middle, jacobian);
     float *dcda = malloc(sizeof(float) * rows);
 
-    for (unsigned int i = 0; i < rows; i++) {
+    mat_transpose_mul_mat (window.deep.weights, window.gradient_deep.dcdz, dcda);
+    mat_mul_mat (jacobian, dcda ,middle_gradient->dcdz);
+    mat_mul_mat (jacobian, dcda ,middle_gradient->dcdw);
 
-        dcda[i] = 0;
-        for (unsigned int k = 0; k < window.deep.rows; k++) {
-            float weight = window.deep.weights[k * window.deep.cols + i];
-            float delta_next = window.gradient_deep.dcdz[k];
-
-            dcda[i] += weight * delta_next;
-        }
-    }
-
-    for (unsigned int j = 0; j < rows; j++) {
-        middle_gradient->dcdz[j] = 0;
-        for (unsigned int i = 0; i < rows; i++) {
-            float derivative = jacobian[i * rows + j];
-            middle_gradient->dcdz[j] += derivative * dcda[i];
-        }
-    }
 
     for (unsigned int i = 0; i < rows; i++) {
         for (unsigned int j = 0; j < window.middle.cols; j++) {
@@ -583,7 +583,7 @@ static void mat_transpose_mul_mat (const mat_t *left, const mat_t *right, mat_t 
     }
 }
 
-static void mat_sub_scalar(mat_t *mat, float scalar)
+static void mat_add_scalar(mat_t *mat, float scalar)
 {
     const unsigned int rows = mat->rows;
     const unsigned int cols = mat->cols;
