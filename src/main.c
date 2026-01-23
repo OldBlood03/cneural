@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
+#define CNEURAL_IMPLEMENTATION
 #include "cneural.h"
 #include "mnist.h"
 

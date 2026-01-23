@@ -6,17 +6,12 @@ SRCS      := $(wildcard src/*)
 OBJS      := $(SRCS:.c=.o)
 
 LIBS      := -lm
-
 CFLAGS    := -Wall -Werror -Wextra -fsanitize=address,undefined\
              $(addprefix -I, $(INCLUDES)) -g
-
 LFLGAS    :=  $(addprefix -L, $(LIB_PATHS)) $(LIBS)
 
-all: $(OBJS)
-	$(CC) $< -o app  $(LFLGAS)
-
-%.o: %.c
-	$(CC) -c $< -o $@ $(CFLAGS)
+all:
+	$(CC) $(CFLAGS) src/main.c -o app $(LFLGAS)
 
 .PHONY: clean debug run
 
