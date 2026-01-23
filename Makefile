@@ -3,8 +3,8 @@ LIB_PATHS :=
 INCLUDES  := include/
 
 SRCS      := $(wildcard src/*)
-OBJS      := $($(SRCS):.c=.o)
-$(warning $(OBJS))
+OBJS      := $(SRCS:.c=.o)
+
 LIBS      := -lm
 
 CFLAGS    := -Wall -Werror -Wextra -fsanitize=address,undefined\
