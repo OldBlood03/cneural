@@ -7,13 +7,41 @@
 
 #define IMAGE_SIZE 28*28
 #define OUTPUT_SIZE 10
+#define NLAYERS 4
 
 int main (void) {
-    unsigned int network_structure[] = {IMAGE_SIZE,16,16,OUTPUT_SIZE};
-    network_t network = CreateNetwork(network_structure, sizeof(network_structure) / sizeof(unsigned int));
-    gradient_network_t gradient = CreateGradientNetwork(network);
+    unsigned int layer_node_counts[NLAYERS] = {
+        IMAGE_SIZE,
+        16,
+        16,
+        OUTPUT_SIZE
+    };
 
-    OneInitializeWeights(&network);
+    activation_ft activation_functions[NLAYERS] = {
+        SigmoidActivation,
+        SigmoidActivation,
+        SigmoidActivation,
+        SoftmaxActivation,
+    };
+
+    derivative_ft derivative_functions[NLAYERS] = {
+        SigmoidDerivative,
+        SigmoidDerivative,
+        SigmoidDerivative,
+        SoftmaxDerivative,
+    };
+
+    network_structure_t structure = {
+        .layer_node_counts = layer_node_counts,
+        .nlayers = NLAYERS,
+        .activation_functions = activation_functions,
+        .derivative_functions = derivative_functions,
+        .loss_function = MSELoss,
+        .loss_derivative_function = MSEDerivative,
+    };
+
+    network_t network = CreateNetwork(structure);
+    InitializeWeights(&network, RANDOM);
 
     const unsigned int batches = 1000;
     const unsigned int batch_size = 100;
@@ -28,6 +56,9 @@ int main (void) {
         }
     }
 
+    float learning_rate = 0.1;
+    const float learning_rate_annealing = 0.99;
+
     for (unsigned int i = 0; i < batches; i++)
     {
         printf("--------------\nbatch %d\n", i);
@@ -35,25 +66,15 @@ int main (void) {
         {
             const int randi = rand()%9999;
             ForwardPass(&network, data[randi]);
-            BackPass(&gradient, network, y[randi]);
-            GradientDescent(&network, gradient);
+            BackPass(&network, y[randi]);
+            GradientDescent(&network, learning_rate);
         }
         ForwardPass(&network, data[i]);
-        const unsigned int len = network.layers[network.len - 1].rows;
-        float *yhat = network.layers[network.len - 1].activations;
-        printf("MSE: %0.4f", MSE(yhat, y[i], len));
-
-        //printf("\nyhat:\n");
-        //for (unsigned int j = 0; j < len; j++)
-        //{
-        //    printf("%0.3f ", yhat[j]);
-        //}
-
-        //printf("\ny:\n");
-        //for (unsigned int j = 0; j < len; j++)
-        //{
-        //    printf("%0.3f ", y[i][j]);
-        //}
+        layer_t layer = network.layers[network.nlayers - 1];
+        const unsigned int len = layer.rows;
+        float *yhat = layer.activations;
+        printf("MSE: %0.4f", MSELoss(yhat, y[i], len));
+        learning_rate *= learning_rate_annealing;
     }
 
     
@@ -62,6 +83,5 @@ int main (void) {
     printf("should be: 0,0,0,0,0,1,0,0,0,0\n");
 
     DestroyNetwork(network);
-    DestroyGradient(gradient);
     return 0;
 }
